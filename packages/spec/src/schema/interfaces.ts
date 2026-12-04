@@ -1,6 +1,6 @@
 /**
  * Auto-generated TypeScript interfaces for EIDOS schemas
- * Generated from: https://schemas.oceanum.io/eidos/v0.12/root.json
+ * Generated from: /home/dave/Dev/eidos/eidos/packages/schemas/src/eidos/root.json
  * 
  * Each interface corresponds to a definition in the EIDOS schema bundle.
  * These interfaces can be used for type validation and IDE support.
@@ -227,7 +227,7 @@ export interface World {
    */
   currentLevel?: number;
   /**
-   * Layer selector control configuration. Set to null to disable the layer selector, or provide an object to customize its appearance and behavior.
+   * Layer selector control configuration. When omitted, the layer selector is shown whenever the world node has at least one layer, listing every layer. Provide an object to customize its appearance and behavior (same listing). Set to null to list only the layers that have a legend (no selector when none do).
    */
   layerSelector?: null | LayerSelector;
 }
@@ -241,10 +241,6 @@ export interface Plot {
    * Unique identifier for this plot node within the specification. Used for referencing this node in events, interactions, and programmatic access.
    */
   id: string;
-  /**
-   * Title of the plot
-   */
-  title?: string;
   /**
    * Node type identifier. Must be 'plot' for chart nodes.
    */
@@ -314,6 +310,14 @@ export interface Grid {
   nodeType: GridNodeType;
   gridSize: Gridsize;
   gridLayout?: Gridlayout;
+  /**
+   * Label drawn as a legend on each grid cell's border. A string labels every cell with the same text; an array gives one label per cell, in child order, and must have the same length as gridLayout (or as children when gridLayout is omitted) — an array of the wrong length is ignored with a console error. An empty string leaves that cell unlabelled; null or omitted leaves every cell unlabelled.
+   * 
+   * @example
+   * "Forecast"
+   * ["Wave height","Wave period",""]
+   */
+  gridLabel?: null | string | string[];
   /**
    * Optional layouts for narrower widths. Each entry applies while the grid's own layout width (in CSS px; not the viewport) is at most its maxWidth; when several match, the one with the smallest maxWidth wins, and the default layout (gridSize/gridLayout) applies when none match. An entry may set gridSize, gridLayout or both: omitted fields keep the default value, except that an entry setting gridSize without gridLayout auto-places the children (the default gridLayout was written for the default gridSize); cell styles come from the entry's gridLayout when it has one, otherwise from the default gridLayout. Narrow hosts: when the renderer is under 600px wide the outermost grid stacks its children into one column (see the grid description). A matching entry with a maxWidth of 600 or less describes the narrow layout and replaces that stacking; a matching entry with a larger maxWidth does not, so on a narrow host the grid still stacks unless an entry with maxWidth of 600 or less matches. An entry with only a maxWidth of 600 or less keeps the default layout up to that width, which opts the grid out of stacking. A gridLayout must have one entry per child: an entry's gridLayout of the wrong length is ignored with a console error and the children are auto-placed instead.
    * 
@@ -885,9 +889,9 @@ export interface LayerSelector {
  */
 export interface DocumentStyle {
   /**
-   * Typography overrides for the document text (color, font family, sizes, weight, line height and alignment).
+   * Typography overrides for the document text (color, font family, sizes, weight, line height and alignment). Unset properties take the theme's text style.
    */
-  text?: any;
+  text?: DocumentTextStyle;
 }
 
 /**
@@ -932,10 +936,6 @@ export interface Derived {
    * "panel-variant-a"
    */
   id: string;
-  /**
-   * Optional human-readable title for this derived node.
-   */
-  title?: string;
   /**
    * Node type identifier. Must be 'derived'.
    */
@@ -1031,15 +1031,15 @@ export interface TextStyle {
    */
   align?: string;
   /**
-   * Size of the title, as a CSS size string or an integer number of pixels
+   * Size of the application title and of level-1 headings (markdown `#`) in document nodes, as a CSS size string or an integer number of pixels
    */
   titleSize?: any;
   /**
-   * Size of the subtitle, as a CSS size string or an integer number of pixels
+   * Size of level-2 headings (markdown `##`) in document nodes, as a CSS size string or an integer number of pixels
    */
   subtitleSize?: any;
   /**
-   * Size of the heading, as a CSS size string or an integer number of pixels
+   * Size of level-3 headings (markdown `###`) in document nodes, and of chart, axis and legend titles in plot nodes, as a CSS size string or an integer number of pixels. Levels 4-6 keep fixed sizes relative to fontSize.
    */
   headingSize?: any;
 }
@@ -1389,6 +1389,49 @@ export interface CustomBaseLayer {
    * Authentication token for the base layer
    */
   accessToken?: string;
+}
+
+/**
+ * Document text style
+ * Typography overrides for this document's text. Every property is optional and has no default: a property that is unset takes the theme's text style value, so a document only overrides what it sets.
+ */
+export interface DocumentTextStyle {
+  /**
+   * Text color of this document. Unset: the theme's text.color applies.
+   */
+  color?: string;
+  /**
+   * Font family of this document's text, as a CSS font-family list. Unset: the theme's text.fontFamily applies.
+   */
+  fontFamily?: string;
+  /**
+   * Font size of this document's text, as a CSS size string (e.g. '14px', '1rem') or an integer number of pixels. Unset: the theme's text.fontSize applies.
+   */
+  fontSize?: any;
+  /**
+   * Font weight of this document's text, as a CSS font-weight string: 'normal', 'bold', 'bolder', 'lighter' or a numeric weight from 1 to 1000 (e.g. '600'). Unset: the theme's text.fontWeight applies.
+   */
+  fontWeight?: string;
+  /**
+   * Line height of this document's text, as a CSS line-height string (e.g. '1.5', '20px'). An integer is interpreted as pixels, so use a string for a unitless multiplier. Unset: the theme's text.lineHeight applies.
+   */
+  lineHeight?: any;
+  /**
+   * Text alignment of this document, as a CSS text-align value (e.g. 'left', 'center', 'justify'). Unset: the theme's text.align applies.
+   */
+  align?: string;
+  /**
+   * Size of level-1 headings (markdown `#`) in this document, as a CSS size string or an integer number of pixels. Unset: the theme's text.titleSize applies.
+   */
+  titleSize?: any;
+  /**
+   * Size of level-2 headings (markdown `##`) in this document, as a CSS size string or an integer number of pixels. Unset: the theme's text.subtitleSize applies.
+   */
+  subtitleSize?: any;
+  /**
+   * Size of level-3 headings (markdown `###`) in this document, as a CSS size string or an integer number of pixels. Levels 4-6 keep fixed sizes relative to fontSize. Unset: the theme's text.headingSize applies.
+   */
+  headingSize?: any;
 }
 
 /**
