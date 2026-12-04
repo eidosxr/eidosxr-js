@@ -1039,7 +1039,7 @@ export interface TextStyle {
    */
   subtitleSize?: any;
   /**
-   * Size of level-3 headings (markdown `###`) in document nodes, as a CSS size string or an integer number of pixels. Levels 4-6 keep fixed sizes relative to fontSize.
+   * Size of level-3 headings (markdown `###`) in document nodes, and of chart, axis and legend titles in plot nodes, as a CSS size string or an integer number of pixels. Levels 4-6 keep fixed sizes relative to fontSize.
    */
   headingSize?: any;
 }
