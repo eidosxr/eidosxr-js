@@ -35,6 +35,16 @@ export class EidosRenderError extends Error {
 }
 
 /**
+ * A credential for the renderer: the token itself, or a function that returns
+ * it (sync or async), called each time the credential is sent. `null`, an
+ * empty string or a function returning either means "no credential".
+ */
+export type AuthTokenSource =
+  | string
+  | null
+  | (() => string | null | undefined | Promise<string | null | undefined>);
+
+/**
  * Options for rendering an EIDOS spec
  */
 export interface RenderOptions {
@@ -44,8 +54,27 @@ export interface RenderOptions {
   eventListener?: (payload: unknown) => void;
   /** URL of the EIDOS renderer */
   renderer?: string;
-  /** Authentication token to pass to the renderer for data fetching */
-  authToken?: string | (() => string | Promise<string>);
+  /**
+   * Authentication token to pass to the renderer for data fetching.
+   *
+   * Without `datameshToken` it is used for every data source, as before:
+   * Datamesh (oceanql) queries and `forwardAuth` zarr/pmtiles sources. With
+   * `datameshToken` it goes only to `forwardAuth` sources.
+   */
+  authToken?: AuthTokenSource;
+  /**
+   * Credential for Datamesh (oceanql sources) only. When the key is present
+   * in the options, whatever its value (`undefined` included), the renderer
+   * keeps two credentials apart: this one goes only to its Datamesh connector
+   * and `authToken` only to `forwardAuth` sources, so neither service sees
+   * the other's token. `undefined`, `null`, '' (or a function resolving to
+   * any of them) means the viewer has no Datamesh credential: Datamesh
+   * sources show a sign-in notice instead of loading. Leave the key out
+   * entirely for the old single-token behaviour. Needs a renderer with
+   * EID-228 (EIDOS 0.12.5 or later); an older one ignores it and uses
+   * `authToken` for everything.
+   */
+  datameshToken?: AuthTokenSource;
   /** Optional callback when the spec proxy changes (for syncing to external state like Yjs) */
   onChange?: (snapshot: EidosSpec) => void;
   /** Called once the renderer has reported ready and the spec has been checked, just before render() resolves */
@@ -69,10 +98,20 @@ export interface RenderOptions {
 export interface RenderResult {
   /** The reactive EIDOS spec proxy */
   spec: Proxy<EidosSpec>;
-  /** Update the auth token sent to the renderer */
-  updateAuth: (
-    token: string | (() => string | Promise<string>),
-  ) => Promise<void>;
+  /**
+   * Update the auth token sent to the renderer (see `authToken`). `null` or
+   * '' clears it, e.g. on sign-out. With `authToken` alone, as with earlier
+   * renderers, that clears it for `forwardAuth` sources only: the renderer's
+   * Datamesh connector keeps the last token. Give `datameshToken` to clear
+   * the Datamesh credential too.
+   */
+  updateAuth: (token: AuthTokenSource) => Promise<void>;
+  /**
+   * Update the Datamesh credential sent to the renderer (see
+   * `datameshToken`). `null` or '' clears it. Calling it on an embed rendered
+   * without `datameshToken` switches it to separate credentials from then on.
+   */
+  updateDatameshAuth: (token: AuthTokenSource) => Promise<void>;
   /** The iframe element */
   iframe: HTMLIFrameElement;
   /** Destroy the renderer and clean up resources */
@@ -145,6 +184,7 @@ const render = async (
     eventListener,
     renderer = DEFAULT_RENDERER,
     authToken,
+    datameshToken,
     onChange,
     onReady,
     onError,
@@ -197,13 +237,64 @@ const render = async (
     const post = (message: object) =>
       iframe.contentWindow?.postMessage(message, targetOrigin);
 
-    // Helper to send auth token to iframe
-    const sendAuth = async (
-      token: string | (() => string | Promise<string>),
+    // The credentials as last successfully sent (by option or update): an
+    // `init` answered after an update sends these, not the options'.
+    let currentAuth = authToken;
+    let currentDatamesh = datameshToken;
+    // Separate credentials. Keyed on the option being present, not on its
+    // value, so `datameshToken: user?.token` before sign-in (undefined) means
+    // "no Datamesh credential", never "use authToken for Datamesh". Then
+    // `auth` messages carry scope "forwardAuth", so the renderer never uses
+    // that token for Datamesh, whichever message arrives first. An older
+    // renderer ignores the scope and the `datamesh-auth` message.
+    let split = "datameshToken" in options;
+    // Per message type: the number of the latest send requested, and of the
+    // latest one posted. A send posts unless a newer one has already posted,
+    // so a slow token cannot overwrite a newer one, while a newer send whose
+    // token function throws does not cancel an older valid one.
+    const requested = { auth: 0, "datamesh-auth": 0 };
+    const posted = { auth: 0, "datamesh-auth": 0 };
+
+    /**
+     * Resolve a credential and post it. A token function that throws
+     * rejects, posts nothing and changes no state (`onSent` is not called):
+     * the renderer keeps the credential it has.
+     */
+    const sendCredential = async (
+      type: "auth" | "datamesh-auth",
+      token: AuthTokenSource | undefined,
+      onSent?: () => void,
     ) => {
-      const resolvedToken = typeof token === "function" ? await token() : token;
-      post({ id: _id, type: "auth", payload: resolvedToken });
+      const seq = ++requested[type];
+      const resolved = typeof token === "function" ? await token() : token;
+      if (seq < posted[type]) return;
+      posted[type] = seq;
+      onSent?.();
+      // Anything but a non-empty string is "no credential": the renderer
+      // drops the one it has.
+      const payload =
+        typeof resolved === "string" && resolved !== "" ? resolved : null;
+      post(
+        type === "auth" && split
+          ? { id: _id, type, payload, scope: "forwardAuth" }
+          : { id: _id, type, payload },
+      );
     };
+
+    const sendAuth = (token: AuthTokenSource) =>
+      sendCredential("auth", token, () => {
+        currentAuth = token;
+      });
+
+    // The renderer keeps the credentials apart from its first
+    // `datamesh-auth` message on: an `auth` token it already has becomes
+    // forwardAuth-only from then, without being sent again. Until that
+    // message is posted (the token resolved), the embed stays as it was.
+    const sendDatameshAuth = (token: AuthTokenSource) =>
+      sendCredential("datamesh-auth", token, () => {
+        currentDatamesh = token;
+        split = true;
+      });
 
     const triggerAction = (payload: unknown) => {
       post({ id: _id, type: "event", payload });
@@ -232,6 +323,7 @@ const render = async (
       resolve({
         spec: eidos,
         updateAuth: sendAuth,
+        updateDatameshAuth: sendDatameshAuth,
         triggerAction,
         iframe,
         destroy: teardown,
@@ -257,15 +349,25 @@ const render = async (
       maybeResolve();
     };
 
-    // Send the spec and the auth token.
+    // Send the spec and the credentials.
     const deliverSpec = () => {
       specDelivered = true;
       // Snapshot first: the valtio proxy itself is not structured-cloneable
       // (postMessage/structuredClone throw DataCloneError on any Proxy), so
       // cloning `eidos` directly made this crash and the spec never arrived.
       post({ id: _id, type: "spec", payload: snapshot(eidos) });
-      if (authToken) {
-        sendAuth(authToken);
+      // The Datamesh credential goes even when it is null: that tells the
+      // renderer the viewer has none, so it shows the sign-in notice rather
+      // than waiting for one.
+      const report = (e: unknown) =>
+        console.error("[EIDOS] Could not get a token for the renderer:", e);
+      if (split) {
+        sendCredential("datamesh-auth", currentDatamesh).catch(report);
+        // Always, null included: a scoped `auth` puts the renderer in split
+        // mode at once, even while a slow Datamesh token is still resolving.
+        sendCredential("auth", currentAuth ?? null).catch(report);
+      } else if (currentAuth) {
+        sendCredential("auth", currentAuth).catch(report);
       }
     };
 
