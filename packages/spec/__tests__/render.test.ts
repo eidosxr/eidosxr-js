@@ -677,3 +677,183 @@ describe("render() messaging", () => {
     expect(el.querySelector("iframe")).toBeNull();
   });
 });
+
+describe("render() credentials (EID-228)", () => {
+  type Sent = { type: string; payload?: unknown; scope?: string };
+
+  /** Mount with the iframe's postMessage spied from the start. */
+  const mountSpied = async (options: RenderOptions) => {
+    const el = makeContainer();
+    const pending = render(el, makeSpec(), options);
+    const iframe = iframeOf(el);
+    const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
+    init(iframe);
+    const view = await pending;
+    await flush(); // token functions are awaited
+    const sent = () =>
+      postMessage.mock.calls
+        .map(([message]) => message as Sent)
+        .filter((m) => m.type !== "spec");
+    return { view, sent, postMessage };
+  };
+
+  it("authToken alone is sent unscoped, as before (used for every source)", async () => {
+    const { view, sent } = await mountSpied({ authToken: "auth0-token" });
+    expect(sent()).toEqual([
+      { id: "test-spec", type: "auth", payload: "auth0-token" },
+    ]);
+    view.destroy();
+  });
+
+  it("with datameshToken, each credential has its own message", async () => {
+    const { view, sent, postMessage } = await mountSpied({
+      authToken: "supabase-jwt",
+      datameshToken: async () => "auth0-token",
+    });
+    expect(sent()).toEqual(
+      expect.arrayContaining([
+        {
+          id: "test-spec",
+          type: "auth",
+          payload: "supabase-jwt",
+          scope: "forwardAuth",
+        },
+        { id: "test-spec", type: "datamesh-auth", payload: "auth0-token" },
+      ]),
+    );
+    expect(sent()).toHaveLength(2);
+    // Never mixed up: the forwardAuth token is not in a datamesh message and
+    // the Datamesh token is not in an auth message.
+    for (const m of sent()) {
+      if (m.type === "auth") expect(m.payload).toBe("supabase-jwt");
+      if (m.type === "datamesh-auth") expect(m.payload).toBe("auth0-token");
+    }
+    // Still only to the renderer's origin.
+    for (const [, origin] of postMessage.mock.calls) {
+      expect(origin).toBe(RENDERER_ORIGIN);
+    }
+    view.destroy();
+  });
+
+  it("a null datameshToken tells the renderer there is no Datamesh credential", async () => {
+    const { view, sent } = await mountSpied({
+      authToken: "supabase-jwt",
+      datameshToken: null,
+    });
+    expect(sent()).toContainEqual({
+      id: "test-spec",
+      type: "datamesh-auth",
+      payload: null,
+    });
+    view.destroy();
+  });
+
+  it("a datameshToken function resolving to nothing sends null", async () => {
+    const { view, sent } = await mountSpied({
+      datameshToken: async () => undefined,
+    });
+    expect(sent()).toEqual([
+      { id: "test-spec", type: "datamesh-auth", payload: null },
+    ]);
+    view.destroy();
+  });
+
+  it("rotates and clears each credential separately", async () => {
+    const { view, sent } = await mountSpied({
+      authToken: "jwt-1",
+      datameshToken: "dm-1",
+    });
+    const before = sent().length;
+    await view.updateDatameshAuth(() => "dm-2");
+    await view.updateAuth("jwt-2");
+    await view.updateDatameshAuth(null);
+    await view.updateAuth("");
+    expect(sent().slice(before)).toEqual([
+      { id: "test-spec", type: "datamesh-auth", payload: "dm-2" },
+      { id: "test-spec", type: "auth", payload: "jwt-2", scope: "forwardAuth" },
+      { id: "test-spec", type: "datamesh-auth", payload: null },
+      { id: "test-spec", type: "auth", payload: null, scope: "forwardAuth" },
+    ]);
+    view.destroy();
+  });
+
+  it("updateAuth(null) clears the token of an authToken-only embed", async () => {
+    const { view, sent } = await mountSpied({ authToken: "auth0-token" });
+    await view.updateAuth(null);
+    expect(sent().at(-1)).toEqual({
+      id: "test-spec",
+      type: "auth",
+      payload: null,
+    });
+    view.destroy();
+  });
+
+  it("updateDatameshAuth switches an authToken-only embed to separate credentials", async () => {
+    const { view, sent } = await mountSpied({ authToken: "supabase-jwt" });
+    await view.updateDatameshAuth("auth0-token");
+    await view.updateAuth("supabase-jwt-2");
+    expect(sent().slice(1)).toEqual([
+      { id: "test-spec", type: "datamesh-auth", payload: "auth0-token" },
+      {
+        id: "test-spec",
+        type: "auth",
+        payload: "supabase-jwt-2",
+        scope: "forwardAuth",
+      },
+    ]);
+    view.destroy();
+  });
+
+  it("a slow token never overwrites a newer one", async () => {
+    const { view, sent } = await mountSpied({ datameshToken: "dm-1" });
+    let release!: (token: string) => void;
+    const slow = view.updateDatameshAuth(
+      () => new Promise<string>((resolve) => (release = resolve)),
+    );
+    await view.updateDatameshAuth("dm-3");
+    release("dm-2");
+    await slow;
+    const payloads = sent()
+      .filter((m) => m.type === "datamesh-auth")
+      .map((m) => m.payload);
+    expect(payloads).toEqual(["dm-1", "dm-3"]);
+    view.destroy();
+  });
+
+  it("answers a later init with the current credentials, not the options'", async () => {
+    const { view, sent } = await mountSpied({
+      authToken: "jwt-1",
+      datameshToken: "dm-1",
+    });
+    await view.updateDatameshAuth("dm-2");
+    await view.updateAuth(null);
+    const before = sent().length;
+    init(view.iframe);
+    await flush();
+    expect(sent().slice(before)).toEqual([
+      { id: "test-spec", type: "datamesh-auth", payload: "dm-2" },
+    ]);
+    view.destroy();
+  });
+
+  it("a throwing token function sends nothing and does not break render()", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { view, sent } = await mountSpied({
+      authToken: "jwt-1",
+      datameshToken: () => {
+        throw new Error("no session");
+      },
+    });
+    expect(sent().map((m) => m.type)).toEqual(["auth"]);
+    expect(error).toHaveBeenCalledWith(
+      "[EIDOS] Could not get a token for the renderer:",
+      expect.any(Error),
+    );
+    await expect(
+      view.updateDatameshAuth(() => {
+        throw new Error("still none");
+      }),
+    ).rejects.toThrow("still none");
+    view.destroy();
+  });
+});

@@ -35,6 +35,16 @@ export class EidosRenderError extends Error {
 }
 
 /**
+ * A credential for the renderer: the token itself, or a function that returns
+ * it (sync or async), called each time the credential is sent. `null`, an
+ * empty string or a function returning either means "no credential".
+ */
+export type AuthTokenSource =
+  | string
+  | null
+  | (() => string | null | undefined | Promise<string | null | undefined>);
+
+/**
  * Options for rendering an EIDOS spec
  */
 export interface RenderOptions {
@@ -44,8 +54,25 @@ export interface RenderOptions {
   eventListener?: (payload: unknown) => void;
   /** URL of the EIDOS renderer */
   renderer?: string;
-  /** Authentication token to pass to the renderer for data fetching */
-  authToken?: string | (() => string | Promise<string>);
+  /**
+   * Authentication token to pass to the renderer for data fetching.
+   *
+   * Without `datameshToken` it is used for every data source, as before:
+   * Datamesh (oceanql) queries and `forwardAuth` zarr/pmtiles sources. With
+   * `datameshToken` it goes only to `forwardAuth` sources.
+   */
+  authToken?: AuthTokenSource;
+  /**
+   * Credential for Datamesh (oceanql sources) only. When this option is
+   * present, even as `null`, the renderer keeps two credentials apart: this
+   * one goes only to its Datamesh connector and `authToken` only to
+   * `forwardAuth` sources, so neither service sees the other's token. `null`
+   * (or a function resolving to null or '') means the viewer has no Datamesh
+   * credential: Datamesh sources show a sign-in notice instead of loading.
+   * Needs an EIDOS 0.13 renderer; an older one ignores it and uses
+   * `authToken` for everything.
+   */
+  datameshToken?: AuthTokenSource;
   /** Optional callback when the spec proxy changes (for syncing to external state like Yjs) */
   onChange?: (snapshot: EidosSpec) => void;
   /** Called once the renderer has reported ready and the spec has been checked, just before render() resolves */
@@ -69,10 +96,17 @@ export interface RenderOptions {
 export interface RenderResult {
   /** The reactive EIDOS spec proxy */
   spec: Proxy<EidosSpec>;
-  /** Update the auth token sent to the renderer */
-  updateAuth: (
-    token: string | (() => string | Promise<string>),
-  ) => Promise<void>;
+  /**
+   * Update the auth token sent to the renderer (see `authToken`). `null` or ''
+   * clears it, e.g. on sign-out.
+   */
+  updateAuth: (token: AuthTokenSource) => Promise<void>;
+  /**
+   * Update the Datamesh credential sent to the renderer (see
+   * `datameshToken`). `null` or '' clears it. Calling it on an embed rendered
+   * without `datameshToken` switches it to separate credentials from then on.
+   */
+  updateDatameshAuth: (token: AuthTokenSource) => Promise<void>;
   /** The iframe element */
   iframe: HTMLIFrameElement;
   /** Destroy the renderer and clean up resources */
@@ -145,6 +179,7 @@ const render = async (
     eventListener,
     renderer = DEFAULT_RENDERER,
     authToken,
+    datameshToken,
     onChange,
     onReady,
     onError,
@@ -197,12 +232,51 @@ const render = async (
     const post = (message: object) =>
       iframe.contentWindow?.postMessage(message, targetOrigin);
 
-    // Helper to send auth token to iframe
-    const sendAuth = async (
-      token: string | (() => string | Promise<string>),
+    // The credentials as last set, by option or update: an `init` answered
+    // after an update sends the current ones, not the options'.
+    let currentAuth = authToken;
+    let currentDatamesh = datameshToken;
+    // Separate credentials: once the host gives a Datamesh credential, `auth`
+    // messages carry scope "forwardAuth", so the renderer never uses that
+    // token for Datamesh, whichever message arrives first. An older renderer
+    // ignores the scope and the `datamesh-auth` message.
+    let split = datameshToken !== undefined;
+    // Per message type, only the latest send posts: a slow token function
+    // must not overwrite a newer token that resolved first.
+    const sendSeq = { auth: 0, "datamesh-auth": 0 };
+
+    const sendCredential = async (
+      type: "auth" | "datamesh-auth",
+      token: AuthTokenSource | undefined,
     ) => {
-      const resolvedToken = typeof token === "function" ? await token() : token;
-      post({ id: _id, type: "auth", payload: resolvedToken });
+      const seq = ++sendSeq[type];
+      // A throwing token function rejects and sends nothing: the renderer
+      // keeps the credential it has.
+      const resolved = typeof token === "function" ? await token() : token;
+      if (seq !== sendSeq[type]) return;
+      // Anything but a non-empty string is "no credential": the renderer
+      // drops the one it has.
+      const payload =
+        typeof resolved === "string" && resolved !== "" ? resolved : null;
+      post(
+        type === "auth" && split
+          ? { id: _id, type, payload, scope: "forwardAuth" }
+          : { id: _id, type, payload },
+      );
+    };
+
+    const sendAuth = (token: AuthTokenSource) => {
+      currentAuth = token;
+      return sendCredential("auth", token);
+    };
+
+    // The renderer keeps the credentials apart from its first
+    // `datamesh-auth` message on, so an `auth` token it already has becomes
+    // forwardAuth-only without being sent again.
+    const sendDatameshAuth = (token: AuthTokenSource) => {
+      currentDatamesh = token;
+      split = true;
+      return sendCredential("datamesh-auth", token);
     };
 
     const triggerAction = (payload: unknown) => {
@@ -232,6 +306,7 @@ const render = async (
       resolve({
         spec: eidos,
         updateAuth: sendAuth,
+        updateDatameshAuth: sendDatameshAuth,
         triggerAction,
         iframe,
         destroy: teardown,
@@ -257,16 +332,20 @@ const render = async (
       maybeResolve();
     };
 
-    // Send the spec and the auth token.
+    // Send the spec and the credentials.
     const deliverSpec = () => {
       specDelivered = true;
       // Snapshot first: the valtio proxy itself is not structured-cloneable
       // (postMessage/structuredClone throw DataCloneError on any Proxy), so
       // cloning `eidos` directly made this crash and the spec never arrived.
       post({ id: _id, type: "spec", payload: snapshot(eidos) });
-      if (authToken) {
-        sendAuth(authToken);
-      }
+      // The Datamesh credential goes even when it is null: that tells the
+      // renderer the viewer has none, so it shows the sign-in notice rather
+      // than waiting for one.
+      const report = (e: unknown) =>
+        console.error("[EIDOS] Could not get a token for the renderer:", e);
+      if (split) sendCredential("datamesh-auth", currentDatamesh).catch(report);
+      if (currentAuth) sendCredential("auth", currentAuth).catch(report);
     };
 
     // Our iframe now holds a document from an origin other than the one the

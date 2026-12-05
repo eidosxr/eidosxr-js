@@ -231,6 +231,7 @@ Renders an EIDOS iframe and provides the spec proxy to all child components via 
   - `renderer` (string): URL of the EIDOS renderer (default: the renderer of this package's EIDOS version, e.g. `https://render.eidos.oceanum.io/v0.12/index.html`)
   - `eventListener` (function): Callback for events from the renderer
   - `authToken` (string | function): Authentication token for data fetching
+  - `datameshToken` (string | null | function): Datamesh credential, kept apart from `authToken` (see [Credentials](#credentials))
   - `onReady`, `onError`, `readyTimeout`, `debug`: as for [`render()`](#renderelement-spec-options)
 - `containerStyle` (optional): CSS styles for the iframe container (default: `{ width: '100%', height: '100%', position: 'absolute' }`)
 - `onInitialized` (optional): Callback called with the spec proxy after initialization
@@ -289,7 +290,8 @@ Low-level function to render EIDOS in a DOM element. Use this for vanilla JavaSc
 - `options` (RenderOptions): Configuration options
   - `renderer` (string): Renderer URL (default: the renderer of this package's EIDOS version, e.g. `https://render.eidos.oceanum.io/v0.12/index.html`). A custom URL should be versioned the same way.
   - `eventListener` (function): Event callback
-  - `authToken` (string | function): Auth token
+  - `authToken` (string | null | function): Auth token. Without `datameshToken`, used for every data source; with it, only for `forwardAuth` sources (see [Credentials](#credentials))
+  - `datameshToken` (string | null | function): Datamesh credential, for Datamesh (oceanql) sources only (see [Credentials](#credentials))
   - `id` (string): Optional override for spec ID
   - `onChange` (function): Called with a snapshot whenever the spec proxy changes
   - `onReady` (function): Called once the renderer is ready, just before the promise resolves
@@ -300,7 +302,8 @@ Low-level function to render EIDOS in a DOM element. Use this for vanilla JavaSc
 **Returns:** `Promise<RenderResult>`, resolved once the renderer reports ready (its first `init` or `status` message) and the spec has been validated
 - `spec`: The reactive spec proxy
 - `iframe`: The iframe element
-- `updateAuth(token)`: Function to update auth token
+- `updateAuth(token)`: Update the auth token; `null` or `''` clears it (e.g. on sign-out)
+- `updateDatameshAuth(token)`: Update the Datamesh credential; `null` or `''` clears it
 - `destroy()`: Cleanup function
 
 The iframe is created straight away and the spec is validated alongside it, against
@@ -325,6 +328,41 @@ plain `Error` before anything is created; `onError` is not called for it.)
 Renderer events that arrive before the promise resolves are held and passed to
 `eventListener` in a later task, after `await render()` has returned the result.
 They are dropped if it rejects or the embed is destroyed first.
+
+#### Credentials
+
+A renderer reads data with up to two credentials:
+
+- `authToken` is sent with the requests of `forwardAuth` zarr and pmtiles sources
+  (for example datasets stored by the EIDOS platform).
+- `datameshToken` is what the renderer's Datamesh connector authenticates with, for
+  Datamesh (`oceanql`) sources.
+
+Give only `authToken` and it is used for both, as in earlier versions: right for a
+host whose token Datamesh accepts. Give `datameshToken` too (even `null`) and the two
+are kept apart: neither service ever receives the other's token. `null`, `''` or a
+function resolving to either means "no credential". A viewer with no Datamesh
+credential sees a "Sign in to load live Datamesh data" notice in place of each
+Datamesh source, and the renderer does not wait for those sources before reporting
+the view loaded.
+
+A function is called each time the credential is sent: on every `init` from the
+renderer and on each update. Rotate a credential with `updateAuth` /
+`updateDatameshAuth`; clear it on sign-out by passing `null`. A token function that
+throws sends nothing (the renderer keeps what it has); `updateAuth` and
+`updateDatameshAuth` then reject with its error.
+
+```javascript
+const view = await render(element, spec, {
+  authToken: supabaseSession.access_token,           // forwardAuth sources only
+  datameshToken: () => getDatameshTokenOrNull(),     // Datamesh sources only
+});
+// later
+await view.updateDatameshAuth(null);                 // signed out of Datamesh
+```
+
+Separate credentials need a renderer of EIDOS 0.13 or later. An older renderer
+ignores `datameshToken` and uses `authToken` for everything.
 
 Messages to the renderer, including the auth token, are posted to the renderer's
 origin rather than to `"*"`. Only for a renderer URL without an origin of its own,
