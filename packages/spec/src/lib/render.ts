@@ -99,8 +99,10 @@ export interface RenderResult {
   /** The reactive EIDOS spec proxy */
   spec: Proxy<EidosSpec>;
   /**
-   * Update the auth token sent to the renderer (see `authToken`). `null` or ''
-   * clears it, e.g. on sign-out.
+   * Update the auth token sent to the renderer (see `authToken`). With
+   * separate credentials (`datameshToken`), `null` or '' clears it, e.g. on
+   * sign-out. With `authToken` alone the renderer ignores `null` or '' and
+   * keeps the token it has, as earlier renderers did.
    */
   updateAuth: (token: AuthTokenSource) => Promise<void>;
   /**

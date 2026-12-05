@@ -302,7 +302,7 @@ Low-level function to render EIDOS in a DOM element. Use this for vanilla JavaSc
 **Returns:** `Promise<RenderResult>`, resolved once the renderer reports ready (its first `init` or `status` message) and the spec has been validated
 - `spec`: The reactive spec proxy
 - `iframe`: The iframe element
-- `updateAuth(token)`: Update the auth token; `null` or `''` clears it (e.g. on sign-out)
+- `updateAuth(token)`: Update the auth token; with `datameshToken` given, `null` or `''` clears it (e.g. on sign-out). With `authToken` alone, the renderer ignores `null` and `''` (see [Credentials](#credentials))
 - `updateDatameshAuth(token)`: Update the Datamesh credential; `null` or `''` clears it
 - `destroy()`: Cleanup function
 
@@ -351,7 +351,10 @@ the view loaded.
 
 A function is called each time the credential is sent: on every `init` from the
 renderer and on each update. Rotate a credential with `updateAuth` /
-`updateDatameshAuth`; clear it on sign-out by passing `null`. A token function that
+`updateDatameshAuth`; clear it on sign-out by passing `null`. Clearing needs separate
+credentials: with `authToken` alone the renderer ignores `null` and `''` and keeps
+the token it has, as earlier renderers did (a host may send `''` while it withholds
+a token), so it never shows that host's viewers the sign-in notice. A token function that
 throws sends nothing and changes nothing (the renderer keeps what it has, and an embed
 is not switched to separate credentials); `updateAuth` and `updateDatameshAuth` then
 reject with its error.
