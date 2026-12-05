@@ -339,9 +339,12 @@ A renderer reads data with up to two credentials:
   Datamesh (`oceanql`) sources.
 
 Give only `authToken` and it is used for both, as in earlier versions: right for a
-host whose token Datamesh accepts. Give `datameshToken` too (even `null`) and the two
-are kept apart: neither service ever receives the other's token. `null`, `''` or a
-function resolving to either means "no credential". A viewer with no Datamesh
+host whose token Datamesh accepts. Put a `datameshToken` key in the options too and
+the two are kept apart: neither service ever receives the other's token. That holds
+whatever the key's value: `undefined` (e.g. `datameshToken: user?.token` before
+sign-in), `null`, `''` or a function resolving to any of them means "no Datamesh
+credential", never "use `authToken` for Datamesh". Leave the key out for the
+single-token behaviour. A viewer with no Datamesh
 credential sees a "Sign in to load live Datamesh data" notice in place of each
 Datamesh source, and the renderer does not wait for those sources before reporting
 the view loaded.
@@ -349,8 +352,9 @@ the view loaded.
 A function is called each time the credential is sent: on every `init` from the
 renderer and on each update. Rotate a credential with `updateAuth` /
 `updateDatameshAuth`; clear it on sign-out by passing `null`. A token function that
-throws sends nothing (the renderer keeps what it has); `updateAuth` and
-`updateDatameshAuth` then reject with its error.
+throws sends nothing and changes nothing (the renderer keeps what it has, and an embed
+is not switched to separate credentials); `updateAuth` and `updateDatameshAuth` then
+reject with its error.
 
 ```javascript
 const view = await render(element, spec, {
@@ -361,8 +365,9 @@ const view = await render(element, spec, {
 await view.updateDatameshAuth(null);                 // signed out of Datamesh
 ```
 
-Separate credentials need a renderer of EIDOS 0.13 or later. An older renderer
-ignores `datameshToken` and uses `authToken` for everything.
+Separate credentials need a renderer with this support (EIDOS 0.12.5 or later, deployed
+in place at `/v0.12/`). An older renderer ignores `datameshToken` and uses `authToken`
+for everything, as before.
 
 Messages to the renderer, including the auth token, are posted to the renderer's
 origin rather than to `"*"`. Only for a renderer URL without an origin of its own,

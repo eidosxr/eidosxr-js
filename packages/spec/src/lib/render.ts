@@ -63,13 +63,15 @@ export interface RenderOptions {
    */
   authToken?: AuthTokenSource;
   /**
-   * Credential for Datamesh (oceanql sources) only. When this option is
-   * present, even as `null`, the renderer keeps two credentials apart: this
-   * one goes only to its Datamesh connector and `authToken` only to
-   * `forwardAuth` sources, so neither service sees the other's token. `null`
-   * (or a function resolving to null or '') means the viewer has no Datamesh
-   * credential: Datamesh sources show a sign-in notice instead of loading.
-   * Needs an EIDOS 0.13 renderer; an older one ignores it and uses
+   * Credential for Datamesh (oceanql sources) only. When the key is present
+   * in the options, whatever its value (`undefined` included), the renderer
+   * keeps two credentials apart: this one goes only to its Datamesh connector
+   * and `authToken` only to `forwardAuth` sources, so neither service sees
+   * the other's token. `undefined`, `null`, '' (or a function resolving to
+   * any of them) means the viewer has no Datamesh credential: Datamesh
+   * sources show a sign-in notice instead of loading. Leave the key out
+   * entirely for the old single-token behaviour. Needs a renderer with
+   * EID-228 (EIDOS 0.12.5 or later); an older one ignores it and uses
    * `authToken` for everything.
    */
   datameshToken?: AuthTokenSource;
@@ -232,28 +234,39 @@ const render = async (
     const post = (message: object) =>
       iframe.contentWindow?.postMessage(message, targetOrigin);
 
-    // The credentials as last set, by option or update: an `init` answered
-    // after an update sends the current ones, not the options'.
+    // The credentials as last successfully sent (by option or update): an
+    // `init` answered after an update sends these, not the options'.
     let currentAuth = authToken;
     let currentDatamesh = datameshToken;
-    // Separate credentials: once the host gives a Datamesh credential, `auth`
-    // messages carry scope "forwardAuth", so the renderer never uses that
-    // token for Datamesh, whichever message arrives first. An older renderer
-    // ignores the scope and the `datamesh-auth` message.
-    let split = datameshToken !== undefined;
-    // Per message type, only the latest send posts: a slow token function
-    // must not overwrite a newer token that resolved first.
-    const sendSeq = { auth: 0, "datamesh-auth": 0 };
+    // Separate credentials. Keyed on the option being present, not on its
+    // value, so `datameshToken: user?.token` before sign-in (undefined) means
+    // "no Datamesh credential", never "use authToken for Datamesh". Then
+    // `auth` messages carry scope "forwardAuth", so the renderer never uses
+    // that token for Datamesh, whichever message arrives first. An older
+    // renderer ignores the scope and the `datamesh-auth` message.
+    let split = "datameshToken" in options;
+    // Per message type: the number of the latest send requested, and of the
+    // latest one posted. A send posts unless a newer one has already posted,
+    // so a slow token cannot overwrite a newer one, while a newer send whose
+    // token function throws does not cancel an older valid one.
+    const requested = { auth: 0, "datamesh-auth": 0 };
+    const posted = { auth: 0, "datamesh-auth": 0 };
 
+    /**
+     * Resolve a credential and post it. A token function that throws
+     * rejects, posts nothing and changes no state (`onSent` is not called):
+     * the renderer keeps the credential it has.
+     */
     const sendCredential = async (
       type: "auth" | "datamesh-auth",
       token: AuthTokenSource | undefined,
+      onSent?: () => void,
     ) => {
-      const seq = ++sendSeq[type];
-      // A throwing token function rejects and sends nothing: the renderer
-      // keeps the credential it has.
+      const seq = ++requested[type];
       const resolved = typeof token === "function" ? await token() : token;
-      if (seq !== sendSeq[type]) return;
+      if (seq < posted[type]) return;
+      posted[type] = seq;
+      onSent?.();
       // Anything but a non-empty string is "no credential": the renderer
       // drops the one it has.
       const payload =
@@ -265,19 +278,20 @@ const render = async (
       );
     };
 
-    const sendAuth = (token: AuthTokenSource) => {
-      currentAuth = token;
-      return sendCredential("auth", token);
-    };
+    const sendAuth = (token: AuthTokenSource) =>
+      sendCredential("auth", token, () => {
+        currentAuth = token;
+      });
 
     // The renderer keeps the credentials apart from its first
-    // `datamesh-auth` message on, so an `auth` token it already has becomes
-    // forwardAuth-only without being sent again.
-    const sendDatameshAuth = (token: AuthTokenSource) => {
-      currentDatamesh = token;
-      split = true;
-      return sendCredential("datamesh-auth", token);
-    };
+    // `datamesh-auth` message on: an `auth` token it already has becomes
+    // forwardAuth-only from then, without being sent again. Until that
+    // message is posted (the token resolved), the embed stays as it was.
+    const sendDatameshAuth = (token: AuthTokenSource) =>
+      sendCredential("datamesh-auth", token, () => {
+        currentDatamesh = token;
+        split = true;
+      });
 
     const triggerAction = (payload: unknown) => {
       post({ id: _id, type: "event", payload });
@@ -344,8 +358,14 @@ const render = async (
       // than waiting for one.
       const report = (e: unknown) =>
         console.error("[EIDOS] Could not get a token for the renderer:", e);
-      if (split) sendCredential("datamesh-auth", currentDatamesh).catch(report);
-      if (currentAuth) sendCredential("auth", currentAuth).catch(report);
+      if (split) {
+        sendCredential("datamesh-auth", currentDatamesh).catch(report);
+        // Always, null included: a scoped `auth` puts the renderer in split
+        // mode at once, even while a slow Datamesh token is still resolving.
+        sendCredential("auth", currentAuth ?? null).catch(report);
+      } else if (currentAuth) {
+        sendCredential("auth", currentAuth).catch(report);
+      }
     };
 
     // Our iframe now holds a document from an origin other than the one the

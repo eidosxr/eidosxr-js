@@ -752,9 +752,13 @@ describe("render() credentials (EID-228)", () => {
     const { view, sent } = await mountSpied({
       datameshToken: async () => undefined,
     });
-    expect(sent()).toEqual([
-      { id: "test-spec", type: "datamesh-auth", payload: null },
-    ]);
+    expect(sent()).toEqual(
+      expect.arrayContaining([
+        { id: "test-spec", type: "datamesh-auth", payload: null },
+        { id: "test-spec", type: "auth", payload: null, scope: "forwardAuth" },
+      ]),
+    );
+    expect(sent()).toHaveLength(2);
     view.destroy();
   });
 
@@ -830,8 +834,11 @@ describe("render() credentials (EID-228)", () => {
     const before = sent().length;
     init(view.iframe);
     await flush();
+    // In split mode the (cleared) auth goes too, scoped, so a renderer that
+    // starts afresh is in split mode at once.
     expect(sent().slice(before)).toEqual([
       { id: "test-spec", type: "datamesh-auth", payload: "dm-2" },
+      { id: "test-spec", type: "auth", payload: null, scope: "forwardAuth" },
     ]);
     view.destroy();
   });
@@ -844,7 +851,10 @@ describe("render() credentials (EID-228)", () => {
         throw new Error("no session");
       },
     });
-    expect(sent().map((m) => m.type)).toEqual(["auth"]);
+    // Split mode comes from the option, so the auth token is still scoped.
+    expect(sent()).toEqual([
+      { id: "test-spec", type: "auth", payload: "jwt-1", scope: "forwardAuth" },
+    ]);
     expect(error).toHaveBeenCalledWith(
       "[EIDOS] Could not get a token for the renderer:",
       expect.any(Error),
@@ -854,6 +864,91 @@ describe("render() credentials (EID-228)", () => {
         throw new Error("still none");
       }),
     ).rejects.toThrow("still none");
+    view.destroy();
+  });
+
+  it("an explicitly undefined datameshToken means no Datamesh credential, never authToken for Datamesh", async () => {
+    const user: { dmToken?: string } = {};
+    const { view, sent } = await mountSpied({
+      authToken: "supabase-jwt",
+      datameshToken: user.dmToken,
+    });
+    expect(sent()).toEqual(
+      expect.arrayContaining([
+        { id: "test-spec", type: "datamesh-auth", payload: null },
+        {
+          id: "test-spec",
+          type: "auth",
+          payload: "supabase-jwt",
+          scope: "forwardAuth",
+        },
+      ]),
+    );
+    // The JWT never goes out unscoped (usable for Datamesh).
+    expect(sent()).not.toContainEqual({
+      id: "test-spec",
+      type: "auth",
+      payload: "supabase-jwt",
+    });
+    view.destroy();
+  });
+
+  it("a failed updateDatameshAuth leaves an authToken-only embed as it was", async () => {
+    const { view, sent } = await mountSpied({ authToken: "auth0-token" });
+    const failing = vi.fn(() => {
+      throw new Error("no session");
+    });
+    await expect(view.updateDatameshAuth(failing)).rejects.toThrow(
+      "no session",
+    );
+    await view.updateAuth("auth0-token-2");
+    // Still single-token: unscoped, no datamesh-auth.
+    expect(sent().slice(1)).toEqual([
+      { id: "test-spec", type: "auth", payload: "auth0-token-2" },
+    ]);
+    // A later init does not call the failed function again.
+    init(view.iframe);
+    await flush();
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(sent().map((m) => m.type)).not.toContain("datamesh-auth");
+    view.destroy();
+  });
+
+  it("a failed updateAuth keeps the previous token for later inits", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { view, sent } = await mountSpied({ authToken: "jwt-1" });
+    await expect(
+      view.updateAuth(() => {
+        throw new Error("refresh failed");
+      }),
+    ).rejects.toThrow("refresh failed");
+    const before = sent().length;
+    init(view.iframe);
+    await flush();
+    expect(sent().slice(before)).toEqual([
+      { id: "test-spec", type: "auth", payload: "jwt-1" },
+    ]);
+    expect(error).not.toHaveBeenCalled();
+    view.destroy();
+  });
+
+  it("a newer send that throws does not cancel an older one still resolving", async () => {
+    const { view, sent } = await mountSpied({ datameshToken: "dm-1" });
+    let release!: (token: string) => void;
+    const slow = view.updateDatameshAuth(
+      () => new Promise<string>((resolve) => (release = resolve)),
+    );
+    await expect(
+      view.updateDatameshAuth(() => {
+        throw new Error("no session");
+      }),
+    ).rejects.toThrow();
+    release("dm-2");
+    await slow;
+    const payloads = sent()
+      .filter((m) => m.type === "datamesh-auth")
+      .map((m) => m.payload);
+    expect(payloads).toEqual(["dm-1", "dm-2"]);
     view.destroy();
   });
 });
