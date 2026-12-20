@@ -952,3 +952,55 @@ describe("render() credentials (EID-228)", () => {
     view.destroy();
   });
 });
+
+describe("onContextMenu", () => {
+  const event = {
+    action: "contextMenu",
+    source: "/root",
+    pos: [1, 2],
+    coordinate: null,
+    object: null,
+    data: { id: "root", nodeType: "world" },
+  };
+
+  const mount = async (options: RenderOptions) => {
+    const el = makeContainer();
+    const pending = render(el, makeSpec() as never, options);
+    const iframe = iframeOf(el);
+    const post = vi.spyOn(iframe.contentWindow as Window, "postMessage");
+    init(iframe);
+    const result = await pending;
+    await flush();
+    const optionMessages = post.mock.calls
+      .map(([message]) => message as { type: string })
+      .filter((message) => message.type === "options");
+    return { iframe, result, optionMessages };
+  };
+
+  it("gets contextMenu events only, turns off the native menu, and leaves eventListener as it was", async () => {
+    const onContextMenu = vi.fn();
+    const eventListener = vi.fn();
+    const { iframe, result, optionMessages } = await mount({
+      onContextMenu,
+      eventListener,
+    });
+    expect(optionMessages).toEqual([
+      {
+        id: "test-spec",
+        type: "options",
+        payload: { nativeContextMenu: false },
+      },
+    ]);
+    fromRenderer(iframe, { action: "click", source: "/root" });
+    fromRenderer(iframe, event);
+    expect(onContextMenu.mock.calls).toEqual([[event]]);
+    expect(eventListener).toHaveBeenCalledTimes(2);
+    result.destroy();
+  });
+
+  it("without it the native menu is left on", async () => {
+    const { result, optionMessages } = await mount({});
+    expect(optionMessages).toEqual([]);
+    result.destroy();
+  });
+});
