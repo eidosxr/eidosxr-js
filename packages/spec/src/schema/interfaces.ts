@@ -397,8 +397,9 @@ export interface EidosPanel {
 Use a single-element array for a single trigger; use multiple elements when distinct event shapes (different actions, sources, or data filters) should all open the same panel.
 
 Event fields available to match against:
-- action (string): type of event — 'click', 'rightClick', 'doubleClick', 'drop', 'hover', 'viewStateChange', 'activateControl', etc.
+- action (string): type of event — 'click', 'rightClick', 'doubleClick', 'contextMenu', 'drop', 'hover', 'viewStateChange', 'activateControl', etc.
 - source (string, glob-matched): path identifying what produced the event. Layer interaction sources follow the pattern '/{path}/children/#{layerId}' (e.g. '/root/children/#wave-height'). Use glob wildcards to match multiple sources (e.g. '/root/children/*').
+- contextMenu events: reported for a right-click on any element (nodes, panels, layers, controls), with data.id and data.nodeType naming it; see common.json#/$defs/contextMenuEvent.
 - data (object): event payload — subset-match any fields you care about.
 - coordinate ([number, number]): [longitude, latitude] of the interaction point.
 
@@ -960,7 +961,7 @@ export interface Derived {
  */
 export interface Triggerpattern {
   /**
-   * Event action to match (e.g. 'click', 'rightClick', 'doubleClick', 'hover', 'drop', 'activateControl'). Glob patterns supported.
+   * Event action to match (e.g. 'click', 'rightClick', 'doubleClick', 'contextMenu', 'hover', 'drop', 'activateControl'). Glob patterns supported.
    */
   action?: string;
   /**

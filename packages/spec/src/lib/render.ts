@@ -45,6 +45,27 @@ export type AuthTokenSource =
   | (() => string | null | undefined | Promise<string | null | undefined>);
 
 /**
+ * A right-click on an element of the spec: a node, panel, world layer, control
+ * group or control. `common.json#/$defs/contextMenuEvent` in the schemas.
+ */
+export interface ContextMenuEvent {
+  action: "contextMenu";
+  /** Event source path of the innermost element, e.g. `/root/children/#layer` */
+  source: string;
+  /**
+   * Pointer position [x, y] in CSS pixels from the iframe's top left: add the
+   * iframe's getBoundingClientRect() to place something in the host page.
+   */
+  pos: [number, number];
+  /** [longitude, latitude] on a map, else null */
+  coordinate: number[] | null;
+  /** The map feature under the pointer, if any */
+  object: unknown;
+  /** The element's id in the spec, and its nodeType */
+  data: { id: string | null; nodeType: string | null };
+}
+
+/**
  * Options for rendering an EIDOS spec
  */
 export interface RenderOptions {
@@ -52,6 +73,13 @@ export interface RenderOptions {
   id?: string;
   /** Optional callback for handling events from the renderer */
   eventListener?: (payload: unknown) => void;
+  /**
+   * Called for a right-click on any element of the spec, e.g. to open a menu
+   * or an editor for it. Giving it turns off the browser's own menu in the
+   * renderer. The event also reaches `eventListener`. Needs a renderer that
+   * reports `contextMenu` events; an older one never calls it.
+   */
+  onContextMenu?: (event: ContextMenuEvent) => void;
   /** URL of the EIDOS renderer */
   renderer?: string;
   /**
@@ -182,6 +210,7 @@ const render = async (
   const {
     id,
     eventListener,
+    onContextMenu,
     renderer = DEFAULT_RENDERER,
     authToken,
     datameshToken,
@@ -338,9 +367,18 @@ const render = async (
         const held = heldEvents;
         heldEvents = null;
         for (const data of held ?? []) {
-          callSafely("eventListener", () => eventListener?.(data));
+          dispatchEvent(data);
         }
       }, 0);
+    };
+
+    const dispatchEvent = (data: unknown) => {
+      callSafely("eventListener", () => eventListener?.(data));
+      if ((data as { action?: unknown }).action === "contextMenu") {
+        callSafely("onContextMenu", () =>
+          onContextMenu?.(data as ContextMenuEvent),
+        );
+      }
     };
 
     const markReady = () => {
@@ -352,6 +390,13 @@ const render = async (
     // Send the spec and the credentials.
     const deliverSpec = () => {
       specDelivered = true;
+      if (onContextMenu) {
+        post({
+          id: _id,
+          type: "options",
+          payload: { nativeContextMenu: false },
+        });
+      }
       // Snapshot first: the valtio proxy itself is not structured-cloneable
       // (postMessage/structuredClone throw DataCloneError on any Proxy), so
       // cloning `eidos` directly made this crash and the spec never arrived.
@@ -435,7 +480,7 @@ const render = async (
         if (heldEvents) {
           heldEvents.push(data);
         } else {
-          eventListener?.(data);
+          dispatchEvent(data);
         }
       }
     };

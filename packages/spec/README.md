@@ -107,6 +107,29 @@ result.spec.root.children.push({
 result.destroy();
 ```
 
+## Context menu
+
+`onContextMenu` is called for a right-click on any element of the spec: a node,
+panel, world layer, control group or control. Use it to open your own menu or an
+editor for that element. Giving it turns off the browser's menu in the renderer.
+
+```js
+const { iframe } = await render(container, spec, {
+  onContextMenu: ({ data, pos, coordinate }) => {
+    const frame = iframe.getBoundingClientRect();
+    openMenu({
+      elementId: data.id, // its id in the spec
+      nodeType: data.nodeType, // 'world', 'worldlayer', 'plot', 'panel', ...
+      left: frame.left + pos[0],
+      top: frame.top + pos[1],
+      coordinate, // [longitude, latitude] on a map, else null
+    });
+  },
+});
+```
+
+It needs a renderer that reports `contextMenu` events; an older one never calls it.
+
 ## Advanced Usage
 
 ### Managing Multiple EIDOS Instances
@@ -230,6 +253,7 @@ Renders an EIDOS iframe and provides the spec proxy to all child components via 
 - `options` (optional): Render options
   - `renderer` (string): URL of the EIDOS renderer (default: the renderer of this package's EIDOS version, e.g. `https://render.eidos.oceanum.io/v0.12/index.html`)
   - `eventListener` (function): Callback for events from the renderer
+  - `onContextMenu` (function): Callback for a right-click on any element of the spec (see [Context menu](#context-menu))
   - `authToken` (string | function): Authentication token for data fetching
   - `datameshToken` (string | null | function): Datamesh credential, kept apart from `authToken` (see [Credentials](#credentials))
   - `onReady`, `onError`, `readyTimeout`, `debug`: as for [`render()`](#renderelement-spec-options)
@@ -290,6 +314,7 @@ Low-level function to render EIDOS in a DOM element. Use this for vanilla JavaSc
 - `options` (RenderOptions): Configuration options
   - `renderer` (string): Renderer URL (default: the renderer of this package's EIDOS version, e.g. `https://render.eidos.oceanum.io/v0.12/index.html`). A custom URL should be versioned the same way.
   - `eventListener` (function): Event callback
+  - `onContextMenu` (function): Called for a right-click on any element of the spec (see [Context menu](#context-menu))
   - `authToken` (string | null | function): Auth token. Without `datameshToken`, used for every data source; with it, only for `forwardAuth` sources (see [Credentials](#credentials))
   - `datameshToken` (string | null | function): Datamesh credential, for Datamesh (oceanql) sources only (see [Credentials](#credentials))
   - `id` (string): Optional override for spec ID
