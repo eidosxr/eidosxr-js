@@ -957,7 +957,6 @@ describe("onContextMenu", () => {
   const event = {
     action: "contextMenu",
     source: "/root",
-    control: null,
     pos: [1, 2],
     coordinate: null,
     object: null,
