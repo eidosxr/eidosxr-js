@@ -248,6 +248,10 @@ const render = async (
     iframe.width = "100%";
     iframe.height = "100%";
     iframe.frameBorder = "0";
+    // The renderer is on another origin, which gets neither by default: the
+    // 'ar' view needs the camera, and Enter VR needs WebXR. The browser still
+    // asks the user.
+    iframe.setAttribute("allow", "camera; xr-spatial-tracking");
     // Mark this as an EIDOS iframe for duplicate detection
     iframe.setAttribute("data-eidos-renderer", "true");
     element.appendChild(iframe);

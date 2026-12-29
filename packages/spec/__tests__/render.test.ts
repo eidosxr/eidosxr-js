@@ -107,6 +107,16 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+describe("render() iframe", () => {
+  it("lets the renderer ask for the camera and WebXR", () => {
+    const el = makeContainer();
+    void render(el, makeSpec(), { renderer: RENDERER_ORIGIN }).catch(() => {});
+    expect(iframeOf(el).getAttribute("allow")).toBe(
+      "camera; xr-spatial-tracking",
+    );
+  });
+});
+
 describe("render() readiness", () => {
   it("responds to the renderer init message with a cloneable spec snapshot", async () => {
     const el = makeContainer();
