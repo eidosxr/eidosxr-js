@@ -331,6 +331,10 @@ Low-level function to render EIDOS in a DOM element. Use this for vanilla JavaSc
 - `updateDatameshAuth(token)`: Update the Datamesh credential; `null` or `''` clears it
 - `destroy()`: Cleanup function
 
+The iframe lets the renderer ask for the camera (the `ar` view) and WebXR (Enter VR in the
+`vr` and `fp` views); the browser still asks the user. If your own page is embedded or sends a
+`Permissions-Policy` header, that must allow `camera` and `xr-spatial-tracking` too.
+
 The iframe is created straight away and the spec is validated alongside it, against
 the schemas of this package's EIDOS version. If the schemas cannot be loaded (for
 example, `schemas.oceanum.io` is unreachable), the spec is rendered unvalidated and
